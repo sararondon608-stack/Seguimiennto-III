@@ -1,0 +1,324 @@
+\documentclass[12pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[spanish]{babel}
+\usepackage{listings}
+\usepackage{color}
+\usepackage{graphicx}
+\usepackage{geometry}
+\usepackage{hyperref}
+\geometry{margin=2.5cm}
+
+\title{SEGUIMIENTO III}
+\author{Sara Rondon, Natalia Ángel\\ Electrónica digital II}
+\date{}
+
+\definecolor{codegray}{rgb}{0.95,0.95,0.95}
+\definecolor{mygreen}{rgb}{0,0.6,0}
+
+\lstset{
+    backgroundcolor=\color{codegray},
+    basicstyle=\ttfamily\footnotesize,
+    breaklines=true,
+    frame=single,
+    captionpos=b,
+    numbers=left,
+    numberstyle=\tiny,
+    keywordstyle=\color{blue},
+    commentstyle=\color{mygreen},
+    stringstyle=\color{red},
+    showstringspaces=false
+}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Identificación del proyecto}
+\begin{itemize}
+    \item \textbf{Nombre del proyecto:} SEGUIMIENTO II
+    \item \textbf{Integrantes del equipo: Sara Rondon, Natalia Ángel}
+\end{itemize}
+
+\section{Resumen}
+El proyecto consiste en la implementación de un sistema de adquisición de señales analógicas en tiempo real utilizando el microcontrolador ESP32. La señal es leída por el convertidor analógico-digital interno con resolución de 12 bits y posteriormente procesada mediante diferentes filtros digitales.
+
+El sistema permite aplicar filtros de promedio móvil, mediana y filtro exponencial tipo IIR, los cuales pueden configurarse de forma independiente o en cascada. Además, el usuario puede modificar la frecuencia de muestreo y los parámetros de los filtros mediante comandos ingresados por el puerto serial.
+
+
+\section{Descripción del hardware}
+
+El sistema está basado en el microcontrolador ESP32, el cual realiza la adquisición y procesamiento de la señal.
+
+\textbf{Entradas}
+\begin{itemize}
+    \item Señal analógica conectada al GPIO 33 del ESP32.
+\end{itemize}
+
+\textbf{Procesamiento}
+\begin{itemize}
+    \item Conversión ADC con resolución de 12 bits.
+    \item Procesamiento digital de la señal mediante filtros AVG, MED e IIR.
+    \item Control del muestreo por retardos temporales.
+\vspace{0.5cm}
+\noindent\textbf{Diagrama de conexión:}
+
+\begin{center}
+    \includegraphics[width=0.7\textwidth]{}
+\begin{figure}
+    \centering
+    \includegraphics[width=0.5\linewidth]{DIAGRAMA.png}
+    \caption{DIAGRAMA}
+    \label{fig:placeholder}
+\end{figure}
+\end{center}
+
+\end{itemize}
+
+\textbf{Salidas}
+\begin{itemize}
+    \item Datos enviados por el puerto serial.
+    \item LED indicador conectado al GPIO 2.
+\end{itemize}
+
+El sistema es alimentado mediante el puerto USB del ESP32.
+
+
+\section{Descripción del software}
+El software está desarrollado en MicroPython y utiliza los módulos \texttt{machine} y \texttt{time}. El programa permite la configuración dinámica del sistema durante la ejecución, sin necesidad de reinicio.
+
+Se incluyen funciones para lectura del ADC, filtrado digital y control de la interfaz por consola serial.
+
+\section{Estructura del código}
+El código se encuentra organizado en los siguientes bloques:
+
+\begin{itemize}
+    \item Definición de parámetros y constantes.
+    \item Inicialización del ADC y pines.
+    \item Buffers de almacenamiento para filtros.
+    \item Funciones de filtrado digital.
+    \item Sistema de menú y comandos.
+    \item Bucle principal de adquisición.
+\end{itemize}
+
+
+\section{Explicación de funciones principales}
+
+\begin{itemize}
+    \item \texttt{raw\_to\_celsius():} Convierte el valor ADC en una magnitud proporcional.
+    \item \texttt{moving\_average():} Implementa el filtro de promedio móvil.
+    \item \texttt{moving\_median():} Implementa el filtro de mediana.
+    \item \texttt{iir\_filter():} Implementa un filtro exponencial tipo IIR.
+    \item \texttt{menu():} Muestra las opciones disponibles.
+    \item \texttt{comando():} Procesa los comandos ingresados por el usuario.
+\end{itemize}
+
+
+
+\section{Comunicación (si aplica)}
+La comunicación se realiza mediante el puerto serial, permitiendo la configuración del sistema y la visualización de los datos procesados en tiempo real.
+
+\section{Interfaz de usuario (si aplica)}
+La interfaz de usuario es textual y se gestiona mediante comandos ingresados desde la consola serial. Esta interfaz permite modificar la frecuencia de muestreo, seleccionar filtros y configurar el modo de operación.
+
+\section{Manejo de errores y seguridad}
+El sistema valida los valores ingresados por el usuario para evitar configuraciones incorrectas. Además, el uso de estructuras \texttt{try/except} permite prevenir bloqueos en caso de errores de entrada, garantizando un funcionamiento estable.
+
+\section{Código fuente}
+\begin{lstlisting}
+import machine
+import time
+
+# ---------------- CONFIG ----------------
+ADC_PIN = 33
+LED_PIN = 2
+
+SAMPLE_FREQ_HZ = 50
+SAMPLE_DELAY_MS = 1000 // SAMPLE_FREQ_HZ
+
+AVG_SIZE = 10
+MED_SIZE = 5
+ALPHA = 0.12
+
+# CODIGOS DE FILTRO
+FILTRO_AVG = 1
+FILTRO_MED = 2
+FILTRO_IIR = 3
+
+# MODOS
+MODO_INDEPENDIENTE = 4
+MODO_CASCADA = 5
+
+# Estados
+filtro_seleccionado = FILTRO_AVG
+modo = MODO_INDEPENDIENTE
+
+# ---------------- HARDWARE ----------------
+adc = machine.ADC(machine.Pin(ADC_PIN))
+adc.atten(machine.ADC.ATTN_11DB)
+adc.width(machine.ADC.WIDTH_12BIT)
+
+led = machine.Pin(LED_PIN, machine.Pin.OUT)
+
+# ---------------- BUFFERS ----------------
+avg_buffer = []
+med_buffer = []
+iir_prev = 0.0
+
+# ---------------- FUNCIONES ----------------
+def raw_to_celsius(raw):
+    return raw * 3300.0 / 4095.0 / 10.0
+
+def moving_average(val):
+    avg_buffer.append(val)
+    if len(avg_buffer) > AVG_SIZE:
+        avg_buffer.pop(0)
+    return sum(avg_buffer) / len(avg_buffer)
+
+def moving_median(val):
+    med_buffer.append(val)
+    if len(med_buffer) > MED_SIZE:
+        med_buffer.pop(0)
+    s = sorted(med_buffer)
+    return s[len(s)//2]
+
+def iir_filter(val):
+    global iir_prev
+    iir_prev = ALPHA * val + (1-ALPHA) * iir_prev
+    return iir_prev
+
+# ---------------- MENU ----------------
+def menu():
+    print("\n===== CONTROL POR CODIGO =====")
+    print("f=100    -> Frecuencia")
+    print("filtro=1 -> Promedio (AVG)")
+    print("filtro=2 -> Mediana (MED)")
+    print("filtro=3 -> IIR")
+    print("modo=4   -> Independiente")
+    print("modo=5   -> Cascada")
+    print("a=0.2    -> Alpha IIR")
+    print("n=10     -> Ventana AVG")
+    print("m=5      -> Ventana MED")
+    print("==============================")
+
+def estado():
+    print("\n--- ESTADO ---")
+    print("Frecuencia:", SAMPLE_FREQ_HZ, "Hz")
+    print("Filtro seleccionado:", filtro_seleccionado)
+    print("Modo:", modo)
+    print("Alpha:", ALPHA)
+    print("AVG_SIZE:", AVG_SIZE)
+    print("MED_SIZE:", MED_SIZE)
+    print("----------------")
+
+# ---------------- COMANDOS ----------------
+def comando(cmd):
+    global SAMPLE_FREQ_HZ, SAMPLE_DELAY_MS
+    global filtro_seleccionado, modo
+    global ALPHA, AVG_SIZE, MED_SIZE
+
+    try:
+        if cmd.startswith("f="):
+            hz = int(cmd.split("=")[1])
+            if 1 <= hz <= 1000:
+                SAMPLE_FREQ_HZ = hz
+                SAMPLE_DELAY_MS = 1000 // hz
+                print(">>> Frecuencia OK:", hz)
+            else:
+                print(">>> Error: frecuencia 1-1000 Hz")
+
+        elif cmd.startswith("filtro="):
+            val = int(cmd.split("=")[1])
+            if val in (1, 2, 3):
+                filtro_seleccionado = val
+                print(">>> Filtro cambiado a:", val)
+            else:
+                print(">>> Error: use 1 (AVG), 2 (MED), 3 (IIR)")
+
+        elif cmd.startswith("modo="):
+            val = int(cmd.split("=")[1])
+            if val in (4, 5):
+                modo = val
+                print(">>> Modo cambiado a:", val)
+            else:
+                print(">>> Error: use 4 (Independiente) o 5 (Cascada)")
+
+        elif cmd.startswith("a="):
+            val = float(cmd.split("=")[1])
+            if 0 < val < 1:
+                ALPHA = val
+                print(">>> Alpha:", ALPHA)
+            else:
+                print(">>> Error: alpha entre 0 y 1")
+
+        elif cmd.startswith("n="):
+            val = int(cmd.split("=")[1])
+            if val > 0:
+                AVG_SIZE = val
+                print(">>> Ventana AVG:", val)
+            else:
+                print(">>> Error: n > 0")
+
+        elif cmd.startswith("m="):
+            val = int(cmd.split("=")[1])
+            if val > 0:
+                MED_SIZE = val
+                print(">>> Ventana MED:", val)
+            else:
+                print(">>> Error: m > 0")
+
+        else:
+            print(">>> Comando no reconocido")
+
+    except:
+        print(">>> Error en comando")
+
+# ---------------- LOOP PRINCIPAL ----------------
+while True:
+
+    menu()
+    estado()
+    cmd = input("Comando: ")
+
+    if cmd:
+        comando(cmd)
+
+    print("\n--- Adquiriendo datos (5 segundos) ---")
+
+    for i in range(SAMPLE_FREQ_HZ * 5):
+
+        raw = adc.read()
+        temp = raw_to_celsius(raw)
+
+        # ---- FILTRO SELECCIONADO ----
+        if filtro_seleccionado == FILTRO_AVG:
+            salida = moving_average(temp)
+
+        elif filtro_seleccionado == FILTRO_MED:
+            salida = moving_median(temp)
+
+        elif filtro_seleccionado == FILTRO_IIR:
+            salida = iir_filter(temp)
+
+        else:
+            salida = temp
+
+        # ---- MODO CASCADA ----
+        if modo == MODO_CASCADA:
+            salida = moving_average(salida)
+            salida = moving_median(salida)
+            salida = iir_filter(salida)
+
+        # ---- SALIDA ----
+        print("{:.2f}".format(salida))
+
+        # ---- LED ----
+        led.value(1)
+        time.sleep_ms(5)
+        led.value(0)
+
+        time.sleep_ms(SAMPLE_DELAY_MS)
+\end{lstlisting}
+
+\end{document}
+
